@@ -883,15 +883,9 @@ def main():
     (dst / "poly_qbig.c").write_text(qbig_dense, encoding="utf-8")
     (dst / "poly_qbig_sub.c").write_text(POLY_QBIG_SUB_C, encoding="utf-8")
 
-    # 7) tablas del gadget (si se recuperaron)
+    # 7) tablas del gadget generadas DIRECTAMENTE en D (nada de D=64).
+    # Formula Ap. E.1: NTT de t_bar * P_i(X), P_i = bits del indice.
     if args.gadget:
-        entries = load_gadget(args.gadget)
-        tg0 = []
-        tg1 = []
-        # Las tablas vienen en dominio NTT de D_OLD=64: primero a
-        # coeficientes, luego embeber en R_D y recien NTT del tamano destino.
-        psi_old1 = root_2d(QBIG1, D_OLD)
-        psi_old2 = root_2d(QBIG2, D_OLD)
         if D > 128:
             # modo bloques: raiz de orden 2*(D/4), existe en ambos modulos
             psi1 = root_2d(QBIG1, 2 * (D >> 2))
@@ -901,18 +895,18 @@ def main():
             psi1 = root_2d(QBIG1, D)
             psi2 = root_2d(QBIG2, D)
             conv = ntt_py
-        for idx, (p1, p2) in enumerate(entries):
-            c1 = intt_py(list(p1), QBIG1, psi_old1)
-            c2 = intt_py(list(p2), QBIG2, psi_old2)
-            e1 = conv(c1 + [0] * (D - D_OLD), QBIG1, psi1)
-            e2 = conv(c2 + [0] * (D - D_OLD), QBIG2, psi2)
-            if idx < N_SPENT_TABLES:
-                tg0.append((e1, e2))
-            else:
-                tg1.append((e1, e2))
+
+        def gen_gadget(indice):
+            p1 = [T_BAR_QBIG1 if (indice >> j) & 1 else 0 for j in range(D)]
+            p2 = [T_BAR_QBIG2 if (indice >> j) & 1 else 0 for j in range(D)]
+            return (conv(p1, QBIG1, psi1), conv(p2, QBIG2, psi2))
+
+        # tg_0[k] = gadget del firmante k+1 (bits de su indice).
+        tg0 = [gen_gadget(i) for i in range(1, args.n_spent)]
+        # tg_1[k] = gadget del bit k%R del monto k//R: X^(k%R).
+        tg1 = [gen_gadget(1 << (k % R)) for k in range(S * R)]
         p = dst / "gentdrow.c"
         t = p.read_text(encoding="utf-8")
-        tg0 = tg0[:args.n_spent - 1]
         t = replace_table(
             t, "static const POLY_QBIG tg_0[",
             table_block("static const POLY_QBIG tg_0[N_SPENT - 1] = {", tg0))
@@ -920,7 +914,8 @@ def main():
             t, "static const POLY_QBIG tg_1[",
             table_block("static const POLY_QBIG tg_1[S * R] = {", tg1))
         p.write_text(t, encoding="utf-8")
-        print(f"OK: gadget regenerado ({len(tg0)} tg_0 + {len(tg1)} tg_1)")
+        print(f"OK: gadget generado en D={D} ({len(tg0)} tg_0 + "
+              f"{len(tg1)} tg_1)")
     else:
         print("AVISO: sin --gadget; gentdrow.c queda con tablas D=64 "
               "(solo sirve para auditoria estatica, no para correr)")
