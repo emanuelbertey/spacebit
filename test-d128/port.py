@@ -1019,8 +1019,9 @@ static uint64_t trace_mult_q1(const POLY_QBIG *a, const POLY_QBIG *b,
     if args.gadget:
         if D > 128:
             # modo bloques: raiz de orden 2*(D/4), existe en ambos modulos
-            psi1 = root_2d(QBIG1, 2 * (D >> 2))
-            psi2 = root_2d(QBIG2, 2 * (D >> 2))
+            # root_2d(q, d) da raiz de orden 2*d. El C usa orden 2*(D/4)=128.
+            psi1 = root_2d(QBIG1, D >> 2)
+            psi2 = root_2d(QBIG2, D >> 2)
             conv = ntt_py_sub
         else:
             psi1 = root_2d(QBIG1, D)
