@@ -902,17 +902,20 @@ def main():
         t_dec = getdef((SRC / "poly_param.h").read_text(encoding="utf-8"),
                        "T_DEC")
 
-        def gen_gadget(indice):
-            p1 = [((t_dec + ((indice >> j) & 1)) * T_BAR_QBIG1) % QBIG1
+        def gen_gadget(indice, peso):
+            # peso: 1 -> bit0 (firmante), 2 -> bit1 (monto 0),
+            # 4 -> bit2 (monto 1), que es lo que lee audit.c.
+            p1 = [((t_dec + peso * ((indice >> j) & 1)) * T_BAR_QBIG1) % QBIG1
                   for j in range(D)]
-            p2 = [((t_dec + ((indice >> j) & 1)) * T_BAR_QBIG2) % QBIG2
+            p2 = [((t_dec + peso * ((indice >> j) & 1)) * T_BAR_QBIG2) % QBIG2
                   for j in range(D)]
             return (conv(p1, QBIG1, psi1), conv(p2, QBIG2, psi2))
 
-        # tg_0[k] = gadget del firmante k+1 (bits de su indice).
-        tg0 = [gen_gadget(i) for i in range(1, args.n_spent)]
-        # tg_1[k] = gadget del bit k%R del monto k//R: X^(k%R).
-        tg1 = [gen_gadget(1 << (k % R)) for k in range(S * R)]
+        # tg_0[k] = gadget del firmante k+1 (bit0).
+        tg0 = [gen_gadget(i, 1) for i in range(1, args.n_spent)]
+        # tg_1[k] = bit k%R del monto k//R -> bit1 o bit2.
+        tg1 = [gen_gadget(1 << (k % R), 2 if k < R else 4)
+               for k in range(S * R)]
         p = dst / "gentdrow.c"
         t = p.read_text(encoding="utf-8")
         t = replace_table(
