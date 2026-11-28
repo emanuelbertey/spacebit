@@ -896,9 +896,17 @@ def main():
             psi2 = root_2d(QBIG2, D)
             conv = ntt_py
 
+        # Las tablas originales llevan T_DEC*t_bar en CADA coeficiente y
+        # suman t_bar donde el bit del indice es 1. audit.c hace
+        # con_sub(m', T_DEC), asi que sin esa base el residuo ensucia los bits.
+        t_dec = getdef((SRC / "poly_param.h").read_text(encoding="utf-8"),
+                       "T_DEC")
+
         def gen_gadget(indice):
-            p1 = [T_BAR_QBIG1 if (indice >> j) & 1 else 0 for j in range(D)]
-            p2 = [T_BAR_QBIG2 if (indice >> j) & 1 else 0 for j in range(D)]
+            p1 = [((t_dec + ((indice >> j) & 1)) * T_BAR_QBIG1) % QBIG1
+                  for j in range(D)]
+            p2 = [((t_dec + ((indice >> j) & 1)) * T_BAR_QBIG2) % QBIG2
+                  for j in range(D)]
             return (conv(p1, QBIG1, psi1), conv(p2, QBIG2, psi2))
 
         # tg_0[k] = gadget del firmante k+1 (bits de su indice).
