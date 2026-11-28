@@ -746,7 +746,86 @@ def main():
              "(unsigned long long)m_prime.poly[i]);\n" + old_a)
     if old_a not in a:
         raise SystemExit("no encontre el punto de rounding en audit.c")
-    p.write_text(a.replace(old_a, new_a, 1), encoding="utf-8")
+    a = a.replace(old_a, new_a, 1)
+
+    # Reconstruccion independiente de c' en dominio de coeficientes.
+    helper = r'''
+/* TRACE: producto naive en coeficientes mod QBIG1, independiente de NTT. */
+static uint64_t trace_mult_q1(const POLY_QBIG *a, const POLY_QBIG *b,
+                              uint64_t j) {
+  uint64_t s = 0, k, x, y;
+  for (k = 0; k <= j; k++) {
+    x = a->poly1[k] % QBIG1;
+    y = b->poly1[j - k] % QBIG1;
+    s = (s + x * y) % QBIG1;
+  }
+  for (k = j + 1; k < D; k++) {
+    x = a->poly1[k] % QBIG1;
+    y = b->poly1[D + j - k] % QBIG1;
+    s = (s + QBIG1 - x * y % QBIG1) % QBIG1;
+  }
+  return s;
+}
+'''
+    a = a.replace('#include "spend.h"', '#include "spend.h"\n' + helper, 1)
+
+    old_intt = "  intt_qbig(&c_prime);\n"
+    trace_in = r'''  intt_qbig(&c_prime);
+  {
+    POLY_QBIG ta, ba;
+    uint64_t ii, jj, esp;
+    for (ii = 0; ii < 2; ii++) {
+      memcpy(&ta, td + ii, sizeof(POLY_QBIG));
+      memcpy(&ba, (in->b) + ii, sizeof(POLY_QBIG));
+      intt_qbig(&ta);
+      intt_qbig(&ba);
+      fprintf(stderr, "[audit-in] i=%llu td=", (unsigned long long)ii);
+      for (jj = 0; jj < 4; jj++)
+        fprintf(stderr, "%llu,", (unsigned long long)ta.poly1[jj]);
+      fprintf(stderr, " b=");
+      for (jj = 0; jj < 4; jj++)
+        fprintf(stderr, "%llu,", (unsigned long long)ba.poly1[jj]);
+      fprintf(stderr, "\n");
+    }
+    memcpy(&ba, (in->b) + (N_HAT - 1), sizeof(POLY_QBIG));
+    intt_qbig(&ba);
+    for (jj = 0; jj < 4; jj++) {
+      esp = ba.poly1[jj];
+      for (ii = 0; ii < N_HAT - 1; ii++) {
+        memcpy(&ta, td + ii, sizeof(POLY_QBIG));
+        memcpy(&ba, (in->b) + ii, sizeof(POLY_QBIG));
+        intt_qbig(&ta);
+        intt_qbig(&ba);
+        esp = (esp + trace_mult_q1(&ta, &ba, jj)) % QBIG1;
+      }
+      fprintf(stderr, "[audit-cprime] j=%llu esperado=%llu real=%llu\n",
+              (unsigned long long)jj, (unsigned long long)esp,
+              (unsigned long long)c_prime.poly1[jj]);
+    }
+  }
+'''
+    if old_intt not in a:
+        raise SystemExit("no encontre intt_qbig en audit.c")
+    a = a.replace(old_intt, trace_in, 1)
+
+    old_sub = "    m_prime.poly[i] = con_sub(m_prime.poly[i], T_DEC);\n"
+    trace_sub = r'''    {
+      uint64_t __antes = m_prime.poly[i];
+      m_prime.poly[i] = con_sub(m_prime.poly[i], T_DEC);
+      if (i < 6)
+        fprintf(stderr, "[audit-m] i=%llu antes=%llu despues=%llu "
+                "residuo=%llu\n", (unsigned long long)i,
+                (unsigned long long)__antes,
+                (unsigned long long)m_prime.poly[i],
+                (unsigned long long)(c_pp.poly[i] -
+                                     (uint64_t)__antes * T_BAR));
+    }
+'''
+    if old_sub not in a:
+        raise SystemExit("no encontre con_sub en audit.c")
+    a = a.replace(old_sub, trace_sub, 1)
+
+    p.write_text(a, encoding="utf-8")
 
     # Log de gentdrow: que t1 entra en la codificacion.
     p = dst / "gentdrow.c"
