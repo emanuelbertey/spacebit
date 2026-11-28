@@ -748,6 +748,58 @@ def main():
         raise SystemExit("no encontre el punto de rounding en audit.c")
     p.write_text(a.replace(old_a, new_a, 1), encoding="utf-8")
 
+    # Log de gentdrow: que t1 entra en la codificacion.
+    p = dst / "gentdrow.c"
+    gd = p.read_text(encoding="utf-8")
+    if "#include <stdio.h>" not in gd:
+        gd = gd.replace("#include <stdint.h>",
+                        "#include <stdint.h>\n#include <stdio.h>", 1)
+        # gentdrow.c puede no incluir stdint.h directamente
+        if "#include <stdio.h>" not in gd:
+            gd = "#include <stdio.h>\n" + gd
+    old_gd = "  /* td=(-s,1) */"
+    new_gd = ('''  for (i = 0; i < V_1; i++) {
+    if (i < 3 || (i >= V_1 - S * R && i < V_1 - S * R + 2)) {
+      fprintf(stderr, "[gentdrow] t1[%llu] c0=%llu c1=%llu\\n",
+              (unsigned long long)i,
+              (unsigned long long)t1[i].poly1[0],
+              (unsigned long long)t1[i].poly1[1]);
+    }
+  }
+''' + old_gd)
+    if old_gd not in gd:
+        raise SystemExit("no encontre td=(-s,1) en gentdrow.c")
+    p.write_text(gd.replace(old_gd, new_gd, 1), encoding="utf-8")
+
+    # Log de binaryproof: contenido efectivo de b[N_HAT-1].
+    p = dst / "binaryproof.c"
+    bp = p.read_text(encoding="utf-8")
+    if "#include <stdio.h>" not in bp:
+        bp = bp.replace("#include <stdint.h>",
+                        "#include <stdint.h>\n#include <stdio.h>", 1)
+        if "#include <stdio.h>" not in bp:
+            bp = "#include <stdio.h>\n" + bp
+    old_bp = ('''  for (i = 0; i < N_HAT; i++) {
+    for (j = 0; j < D; j++) {
+      b[i].poly1[j] = red_short_qbig1(b[i].poly1[j]);
+      b[i].poly2[j] = red_short_qbig2(b[i].poly2[j]);
+
+      a[i].poly1[j] = red_short_qbig1(a[i].poly1[j]);
+      a[i].poly2[j] = red_short_qbig2(a[i].poly2[j]);
+    }
+  }
+}''')
+    new_bp = old_bp[:-2] + ('''
+  fprintf(stderr, "[binaryproof] b[N_HAT-1] c0=%llu c1=%llu c2=%llu\\n",
+          (unsigned long long)b[N_HAT - 1].poly1[0],
+          (unsigned long long)b[N_HAT - 1].poly1[1],
+          (unsigned long long)b[N_HAT - 1].poly1[2]);
+}
+''')
+    if old_bp not in bp:
+        raise SystemExit("no encontre el bloque final de binaryproof.c")
+    p.write_text(bp.replace(old_bp, new_bp, 1), encoding="utf-8")
+
     # 1) D = 128
     p = dst / "poly_param.h"
     t = p.read_text(encoding="utf-8")
