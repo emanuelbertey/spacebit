@@ -23,6 +23,7 @@ static POLY_Q g[M + R][N], h[M];
 static POLY_QBIG g_hat[M_HAT + V_HAT][N_HAT];
 static POLY_Q sk[N_SPENT][M], ck[N_SPENT][M], pk_out[S][N];
 static SPEND_OUT out;
+static SPEND_OUT out_mal;
 static POLY_Q cn_out[S][N], s;
 static POLY_QBIG t0[M_HAT], t1[V_1], t2[V_2], td[N_HAT - 1];
 static ACT a_in[N_SPENT];
@@ -32,6 +33,7 @@ static ASK ask;
 
 int main(void) {
   uint64_t i, l, amt, v, amt_out[S], l_au, amt_out_au[S], aud_ok;
+  uint64_t v_mal, l_mal, amt_mal[S], aud_mal_ok;
   clock_t c0, c1, c2;
 
   qbig_mode = 1;  /* solo subanillos */
@@ -98,5 +100,24 @@ int main(void) {
       (unsigned long long)amt_out_au[0], (unsigned long long)amt_out_au[1]);
   LOG("pago=%llu/%llu", (unsigned long long)amt_out[0],
       (unsigned long long)amt_out[1]);
-  return (v && aud_ok) ? 0 : 1;
+
+  /* Test negativo: testimonio alterado a proposito. */
+  memcpy(&out_mal, &out, sizeof(SPEND_OUT));
+  out_mal.b[N_HAT - 1].poly1[0] ^= 1;
+  v_mal = verify(a_in, pk_out, cn_out, &out_mal, &s, g, h, g_hat, t0, t1, t2);
+  LOG("test negativo verify (testimonio alterado): %s (v=%llu)",
+      v_mal ? "FALLO: ACEPTO" : "RECHAZADO", (unsigned long long)v_mal);
+  l_mal = 0;
+  amt_mal[0] = 0;
+  amt_mal[1] = 0;
+  audit(&l_mal, amt_mal, &out_mal, g_hat, td);
+  aud_mal_ok = (l_mal == l) && (amt_mal[0] == amt_out[0]) &&
+               (amt_mal[1] == amt_out[1]);
+  LOG("test negativo audit (testimonio alterado): %s "
+      "(l_au=%llu, pago_au=%llu/%llu)",
+      aud_mal_ok ? "FALLO: NO DETECTO" : "DETECTADO",
+      (unsigned long long)l_mal, (unsigned long long)amt_mal[0],
+      (unsigned long long)amt_mal[1]);
+
+  return (v && aud_ok && !v_mal && !aud_mal_ok) ? 0 : 1;
 }
