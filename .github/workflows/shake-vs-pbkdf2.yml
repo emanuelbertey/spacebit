@@ -1,0 +1,41 @@
+name: SHAKE256 vs PBKDF2 - 100 KiB por bloques de 1 KiB
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  comparar:
+    name: SHAKE256 vs PBKDF2 (200000 it/bloque)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Correr comparacion
+        shell: bash
+        run: |
+          set +e
+          python tools/shake_vs_pbkdf2.py 2>&1 | tee resultado.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > rc.txt
+          exit 0
+      - name: Resultado
+        if: always()
+        shell: bash
+        run: |
+          echo "rc=$(cat rc.txt 2>/dev/null || echo -1)"
+          cat shake_pbkdf2.json 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shake-pbkdf2
+          path: |
+            shake_pbkdf2.json
+            resultado.log
+            rc.txt
+          if-no-files-found: warn
