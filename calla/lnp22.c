@@ -56,48 +56,84 @@ static void psi_theta(const Buf *statement, const fe *t_p,
     buf_free(&data);
 }
 
+/* Batch the ncon constraints per pad first: combined[i] =
+ * sum_j psi_ij * constraints[j]. This is exactly the psi-batching
+ * LNP22 does inside phiData/p_hat, done before the NTTs so the
+ * 12 F_q component constraints cost 4 combined ones, not 12. */
+static void combine_constraints(const LNPParams *par,
+                                const Constraint *constraints,
+                                int ncon, const fe *psi,
+                                Constraint combined[K_PADS]) {
+    int m_w = par->m_w, n_m = par->n_m;
+    for (int i = 0; i < K_PADS; i++) {
+        combined[i].a_x = calloc(m_w * D_RING, sizeof(fe));
+        combined[i].a_m = calloc(n_m * D_RING, sizeof(fe));
+        combined[i].target = 0;
+        for (int j = 0; j < ncon; j++) {
+            fe coef = psi[i * ncon + j];
+            if (!coef) continue;
+            for (int k = 0; k < m_w * D_RING; k++)
+                if (constraints[j].a_x[k])
+                    combined[i].a_x[k] = fe_add(
+                        combined[i].a_x[k],
+                        fe_mul(coef, constraints[j].a_x[k]));
+            for (int k = 0; k < n_m * D_RING; k++)
+                if (constraints[j].a_m[k])
+                    combined[i].a_m[k] = fe_add(
+                        combined[i].a_m[k],
+                        fe_mul(coef, constraints[j].a_m[k]));
+            combined[i].target = fe_add(
+                combined[i].target,
+                fe_mul(coef, constraints[j].target));
+        }
+    }
+}
+static void combined_free(Constraint combined[K_PADS]) {
+    for (int i = 0; i < K_PADS; i++) {
+        free(combined[i].a_x);
+        free(combined[i].a_m);
+    }
+}
+
 /* Linear coefficients (a_x, a_m) and constant b of phiData:
- * phiData(w) = <a_x, x> + <a_m, m> + b (ring elements). */
+ * phiData(w) = <a_x, x> + <a_m, m> + b (ring elements), from the
+ * per-pad combined constraints. */
 static void phi_data_coeffs(const LNPParams *par,
-                            const Constraint *constraints, int ncon,
-                            const NttPolys *con_ax, const NttPolys *con_am,
-                            const fe *psi, const fe *theta,
+                            const Constraint *combined,
+                            const NttPolys *con_ax,
+                            const NttPolys *con_am,
+                            const fe *theta,
                             const NttPolys *theta_ntt,
                             const fe *p_hat, fe *a_x, fe *a_m, fe *b) {
     int m_w = par->m_w, n_m = par->n_m;
     memset(a_x, 0, sizeof(fe) * m_w * D_RING);
     memset(a_m, 0, sizeof(fe) * n_m * D_RING);
     memset(b, 0, sizeof(fe) * D_RING);
-    fe *tmp = malloc(sizeof(fe) * (m_w > n_m ? m_w : n_m) * D_RING);
+    fe *tmp = malloc(sizeof(fe) * D_RING);
     for (int i = 0; i < K_PADS; i++) {
-        for (int j = 0; j < ncon; j++) {
-            fe coef = psi[i * ncon + j];
-            /* theta_i * a_j per slot, scaled by coef; zero slots
-             * (a_x of the eta/G constraints) are skipped */
-            for (int s = 0; s < m_w; s++) {
-                const fe *slot = constraints[j].a_x + s * D_RING;
-                int nonzero = 0;
-                for (int k = 0; k < D_RING; k++) nonzero |= slot[k] != 0;
-                if (!nonzero) continue;
-                mul_ntt(tmp, theta_ntt, i, &con_ax[j], s);
-                for (int k = 0; k < D_RING; k++)
-                    a_x[s * D_RING + k] = fe_add(a_x[s * D_RING + k],
-                                                  fe_mul(coef, tmp[k]));
-            }
-            for (int s = 0; s < n_m; s++) {
-                const fe *slot = constraints[j].a_m + s * D_RING;
-                int nonzero = 0;
-                for (int k = 0; k < D_RING; k++) nonzero |= slot[k] != 0;
-                if (!nonzero) continue;
-                mul_ntt(tmp, theta_ntt, i, &con_am[j], s);
-                for (int k = 0; k < D_RING; k++)
-                    a_m[s * D_RING + k] = fe_add(a_m[s * D_RING + k],
-                                                  fe_mul(coef, tmp[k]));
-            }
-            fe ct = fe_mul(coef, constraints[j].target);
+        for (int s = 0; s < m_w; s++) {
+            const fe *slot = combined[i].a_x + s * D_RING;
+            int nonzero = 0;
+            for (int k = 0; k < D_RING; k++) nonzero |= slot[k] != 0;
+            if (!nonzero) continue;
+            mul_ntt(tmp, theta_ntt, i, &con_ax[i], s);
             for (int k = 0; k < D_RING; k++)
-                b[k] = fe_sub(b[k], fe_mul(ct, theta[i * D_RING + k]));
+                a_x[s * D_RING + k] =
+                    fe_add(a_x[s * D_RING + k], tmp[k]);
         }
+        for (int s = 0; s < n_m; s++) {
+            const fe *slot = combined[i].a_m + s * D_RING;
+            int nonzero = 0;
+            for (int k = 0; k < D_RING; k++) nonzero |= slot[k] != 0;
+            if (!nonzero) continue;
+            mul_ntt(tmp, theta_ntt, i, &con_am[i], s);
+            for (int k = 0; k < D_RING; k++)
+                a_m[s * D_RING + k] =
+                    fe_add(a_m[s * D_RING + k], tmp[k]);
+        }
+        for (int k = 0; k < D_RING; k++)
+            b[k] = fe_sub(b[k], fe_mul(combined[i].target,
+                                       theta[i * D_RING + k]));
         fe prod[D_RING];
         poly_mul_uniform(prod, theta + i * D_RING, p_hat + i * D_RING);
         poly_sub(b, b, prod);
@@ -135,31 +171,31 @@ int lnp_prove(const LNPParams *par, const int64_t *x, const fe *m,
 
     fe *psi = malloc(sizeof(fe) * K_PADS * ncon);
     psi_theta(statement, t_p, NULL, ncon, psi, NULL);
-    NttPolys con_ax[8], con_am[8], x_ntt;
-    for (int j = 0; j < ncon; j++) {
-        ntt_maybe(constraints[j].a_x, m_w, &con_ax[j]);
-        ntt_maybe(constraints[j].a_m, n_m, &con_am[j]);
+    Constraint combined[K_PADS];
+    combine_constraints(par, constraints, ncon, psi, combined);
+    NttPolys con_ax[K_PADS], con_am[K_PADS], x_ntt;
+    for (int i = 0; i < K_PADS; i++) {
+        ntt_maybe(combined[i].a_x, m_w, &con_ax[i]);
+        ntt_maybe(combined[i].a_m, n_m, &con_am[i]);
     }
     ntt_from_small(x, m_w, &x_ntt);
-    fe *f_vals = malloc(sizeof(fe) * ncon * D_RING);
-    for (int j = 0; j < ncon; j++) {
+    fe *f_vals = malloc(sizeof(fe) * K_PADS * D_RING);
+    for (int i = 0; i < K_PADS; i++) {
         fe fx[D_RING], fm[D_RING];
-        if (con_ax[j].count) dot_ntt(fx, &con_ax[j], m_w, &x_ntt);
+        if (con_ax[i].count) dot_ntt(fx, &con_ax[i], m_w, &x_ntt);
         else memset(fx, 0, sizeof fx);
-        dot_uniform(fm, constraints[j].a_m, n_m, m);
-        poly_add(f_vals + j * D_RING, fx, fm);
-        f_vals[j * D_RING] = fe_sub(f_vals[j * D_RING],
-                                    constraints[j].target);
-        if (f_vals[j * D_RING] != 0) return -1;   /* honest witness */
+        dot_uniform(fm, combined[i].a_m, n_m, m);
+        poly_add(f_vals + i * D_RING, fx, fm);
+        f_vals[i * D_RING] = fe_sub(f_vals[i * D_RING],
+                                    combined[i].target);
+        if (f_vals[i * D_RING] != 0) return -1;   /* honest witness */
     }
     fe *p_hat = malloc(sizeof(fe) * K_PADS * D_RING);
     memcpy(p_hat, p, sizeof(fe) * K_PADS * D_RING);
     for (int i = 0; i < K_PADS; i++)
-        for (int j = 0; j < ncon; j++)
-            for (int k = 0; k < D_RING; k++)
-                p_hat[i * D_RING + k] = fe_add(
-                    p_hat[i * D_RING + k],
-                    fe_mul(psi[i * ncon + j], f_vals[j * D_RING + k]));
+        for (int k = 0; k < D_RING; k++)
+            p_hat[i * D_RING + k] = fe_add(p_hat[i * D_RING + k],
+                                           f_vals[i * D_RING + k]);
     fe *theta = malloc(sizeof(fe) * K_PADS * D_RING);
     psi_theta(statement, t_p, p_hat, ncon, psi, theta);
     NttPolys theta_ntt, rho_ntt;
@@ -168,7 +204,7 @@ int lnp_prove(const LNPParams *par, const int64_t *x, const fe *m,
     fe *a_x = malloc(sizeof(fe) * m_w * D_RING);
     fe *a_m = malloc(sizeof(fe) * n_m * D_RING);
     fe b[D_RING];
-    phi_data_coeffs(par, constraints, ncon, con_ax, con_am, psi, theta,
+    phi_data_coeffs(par, combined, con_ax, con_am, theta,
                     &theta_ntt, p_hat, a_x, a_m, b);
     NttPolys a_x_ntt, a_m_ntt;
     ntt_from_fe(a_x, m_w, &a_x_ntt);
@@ -257,10 +293,11 @@ int lnp_prove(const LNPParams *par, const int64_t *x, const fe *m,
             out->attempts = attempt;
             free(p); free(psi); free(f_vals); free(theta);
             free(a_x); free(a_m); free(y); free(y_rho); free(vx);
-            for (int j = 0; j < ncon; j++) {
-                ntt_free(&con_ax[j]);
-                ntt_free(&con_am[j]);
+            for (int i = 0; i < K_PADS; i++) {
+                ntt_free(&con_ax[i]);
+                ntt_free(&con_am[i]);
             }
+            combined_free(combined);
             ntt_free(&x_ntt); ntt_free(&theta_ntt); ntt_free(&rho_ntt);
             ntt_free(&a_x_ntt); ntt_free(&a_m_ntt);
             return 0;
@@ -289,10 +326,12 @@ bool lnp_verify(const LNPParams *par, const fe *t_a, const fe *t_b,
     fe *psi = malloc(sizeof(fe) * K_PADS * ncon);
     fe *theta = malloc(sizeof(fe) * K_PADS * D_RING);
     psi_theta(statement, proof->t_p, proof->p_hat, ncon, psi, theta);
-    NttPolys con_ax[8], con_am[8], theta_ntt, z_ntt, z_rho_ntt;
-    for (int j = 0; j < ncon; j++) {
-        ntt_maybe(constraints[j].a_x, m_w, &con_ax[j]);
-        ntt_maybe(constraints[j].a_m, n_m, &con_am[j]);
+    Constraint combined[K_PADS];
+    combine_constraints(par, constraints, ncon, psi, combined);
+    NttPolys con_ax[K_PADS], con_am[K_PADS], theta_ntt, z_ntt, z_rho_ntt;
+    for (int i = 0; i < K_PADS; i++) {
+        ntt_maybe(combined[i].a_x, m_w, &con_ax[i]);
+        ntt_maybe(combined[i].a_m, n_m, &con_am[i]);
     }
     ntt_from_fe(theta, K_PADS, &theta_ntt);
     ntt_from_small(proof->z, m_w, &z_ntt);
@@ -300,7 +339,7 @@ bool lnp_verify(const LNPParams *par, const fe *t_a, const fe *t_b,
     fe *a_x = malloc(sizeof(fe) * m_w * D_RING);
     fe *a_m = malloc(sizeof(fe) * n_m * D_RING);
     fe b[D_RING];
-    phi_data_coeffs(par, constraints, ncon, con_ax, con_am, psi, theta,
+    phi_data_coeffs(par, combined, con_ax, con_am, theta,
                     &theta_ntt, proof->p_hat, a_x, a_m, b);
     NttPolys a_x_ntt, a_m_ntt;
     ntt_from_fe(a_x, m_w, &a_x_ntt);
@@ -358,10 +397,11 @@ bool lnp_verify(const LNPParams *par, const fe *t_a, const fe *t_b,
     bool ok = memcmp(c_expect, proof->c, sizeof c_expect) == 0;
     free(psi); free(theta); free(a_x); free(a_m);
     free(z_m); free(b_z_rho);
-    for (int j = 0; j < ncon; j++) {
-        ntt_free(&con_ax[j]);
-        ntt_free(&con_am[j]);
+    for (int i = 0; i < K_PADS; i++) {
+        ntt_free(&con_ax[i]);
+        ntt_free(&con_am[i]);
     }
+    combined_free(combined);
     ntt_free(&theta_ntt); ntt_free(&z_ntt); ntt_free(&z_rho_ntt);
     ntt_free(&a_x_ntt); ntt_free(&a_m_ntt);
     return ok;

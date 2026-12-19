@@ -4,9 +4,11 @@
  * parameters as chosen in the Python port (kappa = 8, r = 11,
  * k = 4 pads, rho std 3, sigma factor 0.85, exact bimodal
  * rejection). MLWE hiding estimates ~128 classical / ~116 quantum
- * bits (core-SVP model, see ../calla-bits-estimacion.md); no overall
- * 128-bit level is claimed: sum-check challenges are in F_q, not
- * F_q^4, leaving ~2^-28 soundness per query.
+ * bits (core-SVP model, see ../calla-bits-estimacion.md). All
+ * sum-check challenges live in F = F_{q^4} = F_q[X]/(X^4 + 2) as
+ * in the paper (ext.c), so the sum-check soundness error per
+ * query is ~(mu*DEG + mu + 2)/q^4, far below 2^-128; the weak
+ * link is then the MLWE hiding estimate above.
  */
 #ifndef CALLA_H
 #define CALLA_H
@@ -67,6 +69,86 @@ static inline fe fe_mul(fe a, fe b) {
 fe fe_pow(fe a, uint64_t e);
 static inline fe fe_inv(fe a) { return fe_pow(a, Q - 2); }
 
+/* ---- extension field F = F_{q^4} = F_q[X]/(X^4 + 2) (ext.c) ---- */
+typedef struct { fe c[4]; } fe4;
+static inline fe4 fe4_zero(void) { fe4 v = {{0, 0, 0, 0}}; return v; }
+static inline fe4 fe4_one(void) { fe4 v = {{1, 0, 0, 0}}; return v; }
+static inline fe4 fe4_from_fe(fe a) { fe4 v = {{a, 0, 0, 0}}; return v; }
+static inline bool fe4_is_zero(fe4 a) {
+    return !a.c[0] && !a.c[1] && !a.c[2] && !a.c[3];
+}
+static inline bool fe4_eq(fe4 a, fe4 b) {
+    return a.c[0] == b.c[0] && a.c[1] == b.c[1]
+        && a.c[2] == b.c[2] && a.c[3] == b.c[3];
+}
+static inline fe4 fe4_add(fe4 a, fe4 b) {
+    fe4 v;
+    for (int k = 0; k < 4; k++) v.c[k] = fe_add(a.c[k], b.c[k]);
+    return v;
+}
+static inline fe4 fe4_sub(fe4 a, fe4 b) {
+    fe4 v;
+    for (int k = 0; k < 4; k++) v.c[k] = fe_sub(a.c[k], b.c[k]);
+    return v;
+}
+static inline fe4 fe4_neg(fe4 a) {
+    fe4 v;
+    for (int k = 0; k < 4; k++) v.c[k] = fe_neg(a.c[k]);
+    return v;
+}
+static inline fe4 fe4_scale(fe4 a, fe s) {
+    fe4 v;
+    for (int k = 0; k < 4; k++) v.c[k] = fe_mul(a.c[k], s);
+    return v;
+}
+/* Reduce x < 2^71 mod Q: 2^34 = -1245, 2^68 = 1245^2 (mod Q). */
+static inline fe fe_reduce128(unsigned __int128 x) {
+    uint64_t a = (uint64_t)x & ((1ULL << 34) - 1);
+    uint64_t b = (uint64_t)(x >> 34) & ((1ULL << 34) - 1);
+    uint64_t c = (uint64_t)(x >> 68);
+    int64_t r = (int64_t)a - (int64_t)(1245ULL * b)
+              + (int64_t)(1550025ULL * c);
+    if (r >= 0) {
+        int64_t r2 = (int64_t)(r & ((1LL << 34) - 1))
+                   - 1245LL * (r >> 34);
+        return r2 >= 0 ? (fe)r2 : (fe)(r2 + (int64_t)Q);
+    }
+    uint64_t t = (uint64_t)(-r);
+    int64_t r2 = 1245LL * (int64_t)(t >> 34)
+               - (int64_t)(t & ((1ULL << 34) - 1));
+    return r2 >= 0 ? (fe)r2 : (fe)(r2 + (int64_t)Q);
+}
+static inline fe fe_reduce128s(__int128 x) {
+    return x >= 0 ? fe_reduce128((unsigned __int128)x)
+                  : fe_neg(fe_reduce128((unsigned __int128)(-x)));
+}
+static inline fe4 fe4_mul(fe4 a, fe4 b) {
+    unsigned __int128 t[7] = {0};
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            t[i + j] += (unsigned __int128)a.c[i] * b.c[j];
+    fe4 v;   /* X^4 = -2, X^5 = -2X, X^6 = -2X^2 */
+    v.c[0] = fe_reduce128s((__int128)t[0] - 2 * (__int128)t[4]);
+    v.c[1] = fe_reduce128s((__int128)t[1] - 2 * (__int128)t[5]);
+    v.c[2] = fe_reduce128s((__int128)t[2] - 2 * (__int128)t[6]);
+    v.c[3] = fe_reduce128(t[3]);
+    return v;
+}
+/* a * s for small s (round-polynomial evaluation points 0..DEG) */
+static inline fe fe_mul_small(fe a, uint64_t s) {
+    uint64_t p = a * s;                    /* a < 2^35, s <= DEG */
+    int64_t r = (int64_t)(p & ((1ULL << 34) - 1))
+              - 1245LL * (int64_t)(p >> 34);
+    return r >= 0 ? (fe)r : (fe)(r + (int64_t)Q);
+}
+static inline fe4 fe4_scale_small(fe4 a, uint64_t s) {
+    fe4 v;
+    for (int k = 0; k < 4; k++) v.c[k] = fe_mul_small(a.c[k], s);
+    return v;
+}
+fe4 fe4_inv(fe4 a);
+fe4 fe4_pow_int(fe4 a, int e);
+
 /* ---- byte buffer ---- */
 typedef struct { uint8_t *data; size_t len, cap; } Buf;
 void buf_init(Buf *b);
@@ -81,6 +163,9 @@ void shake_ints(const uint8_t *tag, size_t taglen, int count,
                 uint64_t mod, uint64_t *out);
 void hash_to_field(const char *tag, const uint8_t *data, size_t datalen,
                    int count, fe *out);
+void hash_to_fe4(const char *tag, const uint8_t *data, size_t datalen,
+                 int count, fe4 *out);
+void pack_fe4_elems(const fe4 *vals, int count, Buf *out);
 
 /* ---- packing Z_Q elements in base Q, groups of 8 ---- */
 size_t pack_field_len(int count);
@@ -96,6 +181,7 @@ int rng_bit(Rng *r);
 double rng_double(Rng *r);                  /* uniform in [0, 1) */
 double rng_gauss(Rng *r);                   /* standard normal */
 void rng_bytes(Rng *r, uint8_t *out, size_t n);
+fe4 rng_fe4(Rng *r);                /* uniform in F_{q^4} */
 
 /* ---- entries and TCom (entries.py) ---- */
 typedef struct {
@@ -125,30 +211,33 @@ typedef struct {
 void layout_init(Layout *l, const Entry *entries, int nu);
 void layout_free(Layout *l);
 void layout_shape(int nu, int *rows, int *mu_p, int *mu);
-void phi_arrays(const Params *p, const Layout *l, const fe *lam,
-                fe *phi /* BETA x N */);
-fe mle_eval(const fe *arr, int n, const fe *point, int plen);
-fe eq_eval(const fe *xi, const fe *point, int n);
-void lagrange_table(fe z, fe out[BETA]);
-fe interp_eval(const fe *vals, int n, fe x);
-void fold_array(fe *arr, int n, fe zeta);   /* in place, first n/2 valid */
+void phi_arrays(const Params *p, const Layout *l, const fe4 *lam,
+                fe4 *phi /* BETA x N */);
+fe4 mle_eval4(const fe4 *arr, int n, const fe4 *point, int plen);
+fe4 eq_eval4(const fe4 *xi, const fe4 *point, int n);
+void lagrange_table4(fe4 z, fe4 out[BETA]);
+void lagrange_table4_zt(fe4 z, fe4 out[BETA], fe4 *zt);
+fe4 lookup_part(fe4 z, const fe4 *phi_vals, fe4 *zt_out);
+fe4 interp_eval4(const fe4 *vals, int n, fe4 x);
+void fold_array4(fe4 *arr, int n, fe4 zeta); /* in place, first n/2 valid */
 
 /* ---- sum-check (sumcheck.py) ---- */
 typedef struct {
     int mu, mu_p, rows;
-    fe gamma, lam_bal, lam_inv;
-    fe *xi;                       /* mu */
-    fe *xi_inv;                   /* mu_p */
-    fe *eta, *sgn, *ent;          /* rows */
-    fe *ev, *fp;                  /* COLS */
+    fe4 gamma, lam_bal, lam_inv;
+    fe4 *xi;                      /* mu */
+    fe4 *xi_inv;                  /* mu_p */
+    fe4 *eta;                     /* rows */
+    fe *sgn, *ent;                /* rows, public F_q vectors */
+    fe4 *ev, *fp;                 /* COLS */
 } ScCtx;
-fe g_value(const ScCtx *ctx, fe zval, const fe *phi_vals, fe eta_val,
-           fe sgn_val, fe ent_val, fe ev_val, fe fp_val, fe eq_xi,
-           fe sel, fe eq_inv, fe sel_prime, fe eq0_col);
-void sumcheck_prove(const fe *z, int N, const fe *phi, const ScCtx *ctx,
-                    fe g0, const fe *gcoef /* mu x DEG */, fe epsilon,
-                    const Buf *transcript0, fe sigma_g,
-                    fe *rounds /* mu x (DEG+1) */, fe *zeta /* mu */);
+fe4 g_value(const ScCtx *ctx, fe4 zval, const fe4 *phi_vals, fe4 eta_val,
+            fe4 sgn_val, fe4 ent_val, fe4 ev_val, fe4 fp_val, fe4 eq_xi,
+            fe4 sel, fe4 eq_inv, fe4 sel_prime, fe4 eq0_col);
+void sumcheck_prove(const fe4 *z, int N, const fe4 *phi, const ScCtx *ctx,
+                    fe4 g0, const fe4 *gcoef /* mu x DEG */, fe4 epsilon,
+                    const Buf *transcript0, fe4 sigma_g,
+                    fe4 *rounds /* mu x (DEG+1) */, fe4 *zeta /* mu */);
 
 /* ---- ring R_Q = Z_Q[X]/(X^128+1) (ring.py, naive exact) ---- */
 void poly_mul_uniform(fe *out, const fe *a, const fe *b);
@@ -214,10 +303,13 @@ void lnp_proof_free(LNPProof *p);
 
 /* ---- evaluation constraints (eval_constraints.py) ---- */
 typedef struct { fe *a_x, *a_m; fe target; } Constraint;
-void eval_constraints(int nu, int rows, int mu, int mu_p, const fe *zeta,
-                      fe y, fe y_eta, fe g_val, int n_m,
-                      Constraint out[3]);
-void constraints_free(Constraint c[3]);
+/* The 3 evaluation equations over F_{q^4} (y, y_eta, G(zeta))
+ * decompose into 4 F_q linear constraints each. */
+#define N_CONSTRAINTS 12
+void eval_constraints(int nu, int rows, int mu, int mu_p, const fe4 *zeta,
+                      fe4 y, fe4 y_eta, fe4 g_val, int n_m,
+                      Constraint out[N_CONSTRAINTS]);
+void constraints_free(Constraint c[N_CONSTRAINTS]);
 
 /* ---- LNP22 (lnp22.py) ---- */
 int lnp_prove(const LNPParams *par, const int64_t *x, const fe *m,
@@ -232,9 +324,9 @@ bool lnp_verify(const LNPParams *par, const fe *t_a, const fe *t_b,
 typedef struct {
     int nu, mu, mu_p, rows, n_m, m_w;
     fe *commitments;              /* nu x H_ROWS */
-    fe sigma_g;
-    fe *rounds;                   /* mu x (DEG+1) */
-    fe y, y_eta, g_val;
+    fe4 sigma_g;
+    fe4 *rounds;                  /* mu x (DEG+1), values in F_{q^4} */
+    fe4 y, y_eta, g_val;
     fe *t_a;                      /* KAPPA x d */
     fe *t_b;                      /* n_m x d */
     LNPProof lnp;

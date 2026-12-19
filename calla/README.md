@@ -29,7 +29,15 @@ de quién gasta es otra capa.
 
 TCom truncado, lookup/balance por sum-check, compromiso ABDLOP
 antes de los desafíos, argumento LNP22 con rechazo bimodal exacto,
-y sello MLWE tipo Kyber512 a la clave de cada destinatario.
+y sello MLWE tipo Kyber512 a la clave de cada destinatario. Todos
+los desafíos del sum-check (γ, τ, θ, λ, ξ, λ_bal, λ_inv, ξ_inv,
+ε, ζ) viven en **F = F_{q^4} = F_q[X]/(X^4 + 2)**, como en el
+paper (sección 2); X^4 + 2 es irreducible sobre F_q (verificado:
+x^(q^4) = x y gcd(x^(q^2) − x, X^4 + 2) = 1). η, máscaras,
+coeficientes de G, σ_G, valores de ronda e y/y_η/G(ζ) son
+elementos de F, comprometidos en m como 4 coeficientes F_q cada
+uno; las tres ecuaciones de evaluación sobre F se descomponen
+en 12 restricciones lineales sobre F_q para LNP22.
 Archivos chicos, uno por responsabilidad, ninguno cerca de
 1000 líneas:
 
@@ -37,6 +45,7 @@ Archivos chicos, uno por responsabilidad, ninguno cerca de
 |---|---|
 | `calla.h` | parámetros, tipos, aritmética de campo inline |
 | `common.c` | SHAKE256 propio, streams deterministas, packing base q, RNG |
+| `ext.c` | campo extensión F = F_{q^4} = F_q[X]/(X^4+2), desafíos |
 | `entries.c` | entradas, TCom, cocientes |
 | `layout.c` | layout del testigo, MLE, Lagrange |
 | `sumcheck.c` | probador sum-check (lookup + balance) |
@@ -73,13 +82,18 @@ Medido en una VM compartida, mediana de 3 por caso:
 
 | Caso | Probar | Verificar | Prueba | Paper (M3 Pro) |
 |---|---:|---:|---:|---:|
-| 1 → 2 | ~60 ms | ~10 ms | 16.518 B | 16,3 KB, 4,0 ms |
-| 1 → 10 | ~95 ms | ~19 ms | 22.744 B | ≈24,3 KB, 7,4 ms |
-| 1 → 30 | ~352 ms | ~44 ms | 39.303 B | ≈44,3 KB, 15,7 ms |
+| 1 → 2 | ~0,2–0,3 s | ~20 ms | 22.516 B | 16,3 KB, 4,0 ms |
+| 1 → 10 | ~0,4–0,6 s | ~40–90 ms | 29.510 B | ≈24,3 KB, 7,4 ms |
+| 1 → 30 | ~1,4–2,5 s | ~120–180 ms | 48.208 B | ≈44,3 KB, 15,7 ms |
 
-Crecimiento: ~814 B de prueba por salida extra, más 860 B de
-sello por destinatario. La tabla del paper es solo prueba, sin
-sellos.
+(Tiempos con variación por carga de la VM compartida; tamaños
+exactos de la corrida de test.) La prueba creció respecto de la
+versión con desafíos en F_q (39.303 B a 30): las rondas, σ_G,
+y/y_η/G(ζ) y el mensaje m comprometido ahora llevan elementos
+de F_{q^4} (4 coeficientes cada uno), como en el paper.
+Crecimiento: ~920 B de prueba por salida extra entre 2 y 30
+salidas, más 860 B de sello por destinatario. La tabla del
+paper es solo prueba, sin sellos.
 
 ## Probado
 
@@ -95,10 +109,13 @@ sellos.
 
 ## Límites honestos
 
-- **No se afirma nivel global de 128 bits.** El MLWE estima
-  128/116, pero los desafíos del sum-check van en F_q y no en
-  F_{q^4} como en el paper: solidez ~2^-28 por consulta. Es la
-  desviación principal a corregir.
+- **Solidez del sum-check**: con desafíos en F_{q^4} el error
+  por consulta es ~(μ·(β+2) + μ + μ' + 2)/q^4 ≈ 2^-128 (μ = 13
+  a 30 salidas), ya no el ~2^-28 de la versión en F_q. El
+  eslabón débil pasa a ser el MLWE de hiding estimado en
+  128 clásicos / 116 cuánticos; no se afirma un nivel global
+  mayor que eso, y la estimación es del modelo core-SVP, no una
+  prueba.
 - El sello es PKE MLWE crudo tipo Kyber512, sin transformada FO:
   no se afirma seguridad CCA.
 - Aleatoriedad: splitmix64 sembrado en los tests; en producción

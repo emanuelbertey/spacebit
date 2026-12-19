@@ -102,8 +102,8 @@ int main(void) {
                median3(tv) * 1000, sizes[1], attempts[0], attempts[1],
                attempts[2]);
         if (n_out == 10) {
-            fe saved_y = proof.y;
-            proof.y = fe_add(proof.y, 1);
+            fe4 saved_y = proof.y;
+            proof.y.c[0] = fe_add(proof.y.c[0], 1);
             bool r_y = verify_full(&params, sigmas, nu, &proof);
             proof.y = saved_y;
             proof.lnp.z[0] += 1;

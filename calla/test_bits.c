@@ -68,7 +68,7 @@ int main(void) {
         CHECK(correct == n && false_pos == 0, "recipients exact");
 
         /* forjadas: prueba y sello */
-        fe sy = proof.y; proof.y = fe_add(proof.y, 1);
+        fe4 sy = proof.y; proof.y.c[0] = fe_add(proof.y.c[0], 1);
         bool r_y = verify_full(&params, sigmas, n + 1, &proof);
         proof.y = sy;
         uint8_t bad[SEAL_BYTES]; memcpy(bad, sealed[0], SEAL_BYTES);
@@ -85,7 +85,7 @@ int main(void) {
         size_t psz = proof_size(&proof);
         size_t txsz = psz + (size_t)n * SEAL_BYTES;
         long field_coeffs = (long)proof.nu * H_ROWS
-            + (4 + proof.mu * (DEG + 1)) + KAPPA * D_RING
+            + 4 * (4 + proof.mu * (DEG + 1)) + KAPPA * D_RING
             + (long)proof.n_m * D_RING
             + 2L * K_PADS * D_RING + D_RING;
         long small_coeffs = (long)proof.m_w * D_RING + R_RHO * D_RING + 65;
