@@ -338,15 +338,38 @@ bool verify_full(const Params *params, const int *sigmas, int nu,
 size_t proof_size(const Proof *p);
 void proof_free(Proof *p);
 
-/* ---- Kyber512-style MLWE PKE seal (kem.py, recipient.py) ---- */
+/* ---- Kyber768-style MLWE seal with FO transform (kem.c, fo.c,
+ * recipient.c): q = 3329, k = 3, eta1 = eta2 = 2, du = 10,
+ * dv = 4 (ML-KEM-768 parameter set). ---- */
 #define KEM_Q 3329
 #define KEM_N 256
-#define KEM_K 2
+#define KEM_K 3
+#define KEM_U_BYTES (KEM_K * KEM_N * 10 / 8)   /* 960 */
+#define KEM_V_BYTES (KEM_N * 4 / 8)            /* 128 */
+#define KEM_CT_BYTES (KEM_U_BYTES + KEM_V_BYTES)  /* 1088 */
 typedef struct { int32_t pk[KEM_K][KEM_N]; int32_t sk[KEM_K][KEM_N]; } KemKey;
 void kem_keygen(Rng *rng, KemKey *key);
-size_t kem_pk_bytes(void);        /* 768 at 12 bits/coeff */
+size_t kem_pk_bytes(void);        /* 1152 at 12 bits/coeff */
+void kem_pk_serialize(const KemKey *key, uint8_t *out);
+/* Raw PKE (kem.c): deterministic in the explicit coin stream.
+ * Only fo.c should call these; the seal goes through FO. */
+#define KEM_COINS_BYTES 896       /* CBD bits for r, e1, e2 */
+void kem_encrypt_coins(const KemKey *key, const uint8_t msg32[32],
+                       const uint8_t coins[KEM_COINS_BYTES],
+                       uint8_t *u_out, uint8_t *v_out);
+void kem_decrypt(const KemKey *key, const uint8_t *u_in,
+                 const uint8_t *v_in, uint8_t msg32[32]);
+/* FO transform (fo.c): coins = SHAKE256(secret | H(pk)); opening
+ * decrypts, re-encrypts and compares, with implicit rejection
+ * (pseudorandom secret from the private key + ciphertext). */
+void kem_fo_seal_secret(const KemKey *recipient,
+                        const uint8_t secret[32],
+                        uint8_t ct[KEM_CT_BYTES]);
+void kem_fo_open_secret(const KemKey *key,
+                        const uint8_t ct[KEM_CT_BYTES],
+                        uint8_t secret[32]);
 /* Seal entry opening to pk; entry blinder must derive from seed. */
-#define SEAL_BYTES (640 + 128 + 92)
+#define SEAL_BYTES (KEM_CT_BYTES + 92)   /* 1088 + payload 92 = 1180 */
 void seal_output(const KemKey *recipient, const Entry *entry,
                  const uint8_t seed[32], Rng *rng, uint8_t out[SEAL_BYTES]);
 /* Returns true and fills amount/asset/seed if the output is ours. */

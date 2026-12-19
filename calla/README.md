@@ -17,8 +17,8 @@ después pasada a C. No se copió ni se ejecutó código de ellos.
 CALLA **esconde montos y tipos de activo** y prueba que las cuentas
 cierran: 1 entrada → N salidas a N claves distintas, la red verifica
 que entrada = suma de salidas sin ver ningún monto. Cada salida va
-sellada a la clave pública del destinatario (MLWE tipo Kyber512,
-860 B por sello), así solo él abre y sabe cuánto recibió.
+sellada a la clave pública del destinatario (MLWE parámetros Kyber768 con
+transformada FO, 1.180 B por sello, clave pública 1.152 B), así solo él abre y sabe cuánto recibió.
 
 CALLA **no es firma de anillo**: no esconde quién gasta y no tiene
 auditor. Eso, en este repo, lo hacen `auditor/` (Au) y `plus/`
@@ -29,7 +29,7 @@ de quién gasta es otra capa.
 
 TCom truncado, lookup/balance por sum-check, compromiso ABDLOP
 antes de los desafíos, argumento LNP22 con rechazo bimodal exacto,
-y sello MLWE tipo Kyber512 a la clave de cada destinatario. Todos
+y sello MLWE parámetros Kyber768 con FO a la clave de cada destinatario. Todos
 los desafíos del sum-check (γ, τ, θ, λ, ξ, λ_bal, λ_inv, ξ_inv,
 ε, ζ) viven en **F = F_{q^4} = F_q[X]/(X^4 + 2)**, como en el
 paper (sección 2); X^4 + 2 es irreducible sobre F_q (verificado:
@@ -54,7 +54,8 @@ Archivos chicos, uno por responsabilidad, ninguno cerca de
 | `abdlop.c` | compromiso ABDLOP, parámetros, packing de z |
 | `lnp22.c` | argumento LNP22 (Algoritmo 7) |
 | `nucleus.c` | prove_full / verify_full |
-| `kem.c` | PKE MLWE tipo Kyber512 (du=10, dv=4) |
+| `kem.c` | PKE MLWE k=3 tipo Kyber768 (eta1=eta2=2, du=10, dv=4) |
+| `fo.c` | transformada Fujisaki-Okamoto: re-cifrado y rechazo implícito |
 | `recipient.c` | sello de salida a la clave del destinatario |
 | `main.c` | tests y bench |
 | `test_bits.c` | bits promedio y destinatarios a 2/10/30 salidas |
@@ -92,7 +93,7 @@ versión con desafíos en F_q (39.303 B a 30): las rondas, σ_G,
 y/y_η/G(ζ) y el mensaje m comprometido ahora llevan elementos
 de F_{q^4} (4 coeficientes cada uno), como en el paper.
 Crecimiento: ~920 B de prueba por salida extra entre 2 y 30
-salidas, más 860 B de sello por destinatario. La tabla del
+salidas, más 1.180 B de sello por destinatario (tx 1→30 con sellos: 83.608 B). La tabla del
 paper es solo prueba, sin sellos.
 
 ## Probado
@@ -116,8 +117,12 @@ paper es solo prueba, sin sellos.
   128 clásicos / 116 cuánticos; no se afirma un nivel global
   mayor que eso, y la estimación es del modelo core-SVP, no una
   prueba.
-- El sello es PKE MLWE crudo tipo Kyber512, sin transformada FO:
-  no se afirma seguridad CCA.
+- El sello usa parámetros Kyber768 (~164 bits cuánticos) con
+  transformada FO: al abrir se re-cifra y se compara el ciphertext
+  completo; si no coincide, rechazo implícito sin señalar error
+  (seguridad CCA en el modelo estándar para este tipo de PKE).
+  No es compatible por cable con FIPS 203 (matriz A y dominios de
+  hash propios) y no se afirma constant-time.
 - Aleatoriedad: splitmix64 sembrado en los tests; en producción
   habría que sembrarlo del sistema operativo.
 - Los tests son de comportamiento, no prueba formal de seguridad.

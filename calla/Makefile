@@ -3,7 +3,7 @@ CFLAGS ?= -O3 -march=native -std=c11 -Wall -Wextra
 LDLIBS = -lm -lz
 
 LIB = common.c ext.c entries.c layout.c sumcheck.c ring.c abdlop.c \
-      eval_constraints.c lnp22.c nucleus.c kem.c recipient.c
+      eval_constraints.c lnp22.c nucleus.c kem.c fo.c recipient.c
 OBJ = $(LIB:.c=.o)
 
 calla_c: $(OBJ) main.o

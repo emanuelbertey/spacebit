@@ -1,13 +1,16 @@
-/* Kyber512-style MLWE public-key encryption (kem.py): q = 3329,
- * d = 256, rank k = 2, eta1 = 3, eta2 = 2, ciphertext compression
- * du = 10, dv = 4 (u 640 B, v 128 B). Raw PKE, no FO transform:
- * good for recognition tests, not a CCA KEM as-is. The public
- * matrix A comes from a SHAKE256 stream (Python uses numpy). */
+/* Kyber768-style MLWE public-key encryption: q = 3329, d = 256,
+ * rank k = 3, eta1 = 2, eta2 = 2, ciphertext compression
+ * du = 10, dv = 4 (u 960 B, v 128 B; ML-KEM-768 parameters).
+ * This file is only the raw PKE, deterministic in an explicit
+ * coin stream; the FO transform that makes it a KEM with
+ * implicit rejection lives in fo.c. The public matrix A comes
+ * from a SHAKE256 stream (not the FIPS 203 NTT sampling, so
+ * this is parameter-compatible, not wire-compatible). */
 #include "calla.h"
 
 #include <string.h>
 
-#define ETA1 3
+#define ETA1 2
 #define ETA2 2
 #define DU 10
 #define DV 4
@@ -76,7 +79,7 @@ void kem_keygen(Rng *rng, KemKey *key) {
     }
 }
 
-size_t kem_pk_bytes(void) { return KEM_K * KEM_N * 12 / 8; }  /* 768 */
+size_t kem_pk_bytes(void) { return KEM_K * KEM_N * 12 / 8; }  /* 1152 */
 
 static void pack_bits(const int32_t *vals, int count, int bits,
                       uint8_t *out) {
@@ -89,6 +92,10 @@ static void pack_bits(const int32_t *vals, int count, int bits,
         }
         bitpos += bits;
     }
+}
+
+void kem_pk_serialize(const KemKey *key, uint8_t *out) {
+    pack_bits(&key->pk[0][0], KEM_K * KEM_N, 12, out);
 }
 
 static void unpack_bits(const uint8_t *data, int bits, int count,
@@ -121,23 +128,40 @@ static void decompress(const uint8_t *data, int d, int count,
         out[i] = (out[i] * KEM_Q * 2 + (1 << d)) / (2 * (1 << d));
 }
 
-/* Internal encrypt/decrypt used by recipient.c via seal layout:
- * out = u (640 B) | v (128 B). */
-void kem_encrypt(const KemKey *key, const uint8_t msg32[32], Rng *rng,
-                 uint8_t *u_out, uint8_t *v_out);
-void kem_decrypt(const KemKey *key, const uint8_t *u_in,
-                 const uint8_t *v_in, uint8_t msg32[32]);
+/* CBD sampling from a deterministic coin stream (FO coins):
+ * eta bits minus eta bits per coefficient, LSB-first. Coins
+ * needed: (r: k, e1: k, e2: 1) polys x 256 coeffs x 2*eta bits
+ * = 7 x 256 x 4 = 7168 bits = KEM_COINS_BYTES (896). */
+typedef struct { const uint8_t *coins; size_t bitpos; } CoinReader;
 
-void kem_encrypt(const KemKey *key, const uint8_t msg32[32], Rng *rng,
-                 uint8_t *u_out, uint8_t *v_out) {
+static int coin_bit(CoinReader *cr) {
+    int bit = (cr->coins[cr->bitpos / 8] >> (cr->bitpos % 8)) & 1;
+    cr->bitpos++;
+    return bit;
+}
+
+static int32_t cbd_coins(CoinReader *cr, int eta) {
+    int a = 0, b = 0;
+    for (int i = 0; i < eta; i++) a += coin_bit(cr);
+    for (int i = 0; i < eta; i++) b += coin_bit(cr);
+    return a - b;
+}
+
+/* Encrypt a 32-byte message: out = u (960 B) | v (128 B).
+ * Deterministic given (pk, msg, coins): FO re-encryption in
+ * fo.c relies on exactly this. */
+void kem_encrypt_coins(const KemKey *key, const uint8_t msg32[32],
+                       const uint8_t coins[KEM_COINS_BYTES],
+                       uint8_t *u_out, uint8_t *v_out) {
     matrix_a();
+    CoinReader cr = { coins, 0 };
     int32_t r[KEM_K][KEM_N], e1[KEM_K][KEM_N], e2[KEM_N];
     for (int i = 0; i < KEM_K; i++)
         for (int k = 0; k < KEM_N; k++) {
-            r[i][k] = cbd(rng, ETA1);
-            e1[i][k] = cbd(rng, ETA2);
+            r[i][k] = cbd_coins(&cr, ETA1);
+            e1[i][k] = cbd_coins(&cr, ETA2);
         }
-    for (int k = 0; k < KEM_N; k++) e2[k] = cbd(rng, ETA2);
+    for (int k = 0; k < KEM_N; k++) e2[k] = cbd_coins(&cr, ETA2);
     int32_t u[KEM_K][KEM_N];
     for (int i = 0; i < KEM_K; i++) {
         int32_t acc[KEM_N] = {0};

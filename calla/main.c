@@ -214,11 +214,11 @@ int main(void) {
         uint64_t ast[4];
         uint8_t seed[32], bad[SEAL_BYTES];
         memcpy(bad, sealed[0], SEAL_BYTES);
-        bad[640] ^= 0x08;                    /* flip message bit 0 in v */
+        bad[KEM_U_BYTES] ^= 0x08;            /* flip message bit 0 in v */
         bool r1 = open_output(&keys[0], bad, &params,
                               proof.commitments + H_ROWS, &amt, ast, seed);
         memcpy(bad, sealed[0], SEAL_BYTES);
-        bad[768 + 10] ^= 1;                  /* tampered payload */
+        bad[KEM_CT_BYTES + 10] ^= 1;         /* tampered payload */
         bool r2 = open_output(&keys[0], bad, &params,
                               proof.commitments + H_ROWS, &amt, ast, seed);
         Entry liar = entries[1];
@@ -226,9 +226,14 @@ int main(void) {
         seal_output(&keys[0], &liar, seeds[0], &rng, bad);
         bool r3 = open_output(&keys[0], bad, &params,
                               proof.commitments + H_ROWS, &amt, ast, seed);
-        printf("forged seals: tampered ct=%d tampered payload=%d "
-               "lying amount=%d (all must be 0)\n", r1, r2, r3);
-        CHECK(!r1 && !r2 && !r3, "forged seals reject");
+        memcpy(bad, sealed[0], SEAL_BYTES);
+        bad[10] ^= 1;                        /* tampered u */
+        bool r0 = open_output(&keys[0], bad, &params,
+                              proof.commitments + H_ROWS, &amt, ast, seed);
+        printf("forged seals: tampered u=%d tampered v=%d "
+               "tampered payload=%d lying amount=%d (all must be 0)\n",
+               r0, r1, r2, r3);
+        CHECK(!r0 && !r1 && !r2 && !r3, "forged seals reject");
 
         /* recipient 3 spends their output as input of a new tx */
         bool got = open_output(&keys[3], sealed[3], &params,

@@ -72,7 +72,7 @@ int main(void) {
         bool r_y = verify_full(&params, sigmas, n + 1, &proof);
         proof.y = sy;
         uint8_t bad[SEAL_BYTES]; memcpy(bad, sealed[0], SEAL_BYTES);
-        bad[768 + 10] ^= 1;
+        bad[KEM_CT_BYTES + 10] ^= 1;
         uint64_t amt, ast[4]; uint8_t seed[32];
         bool r_seal = open_output(&keys[0], bad, &params,
                                   proof.commitments + H_ROWS, &amt, ast, seed);
