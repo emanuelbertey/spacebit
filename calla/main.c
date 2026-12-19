@@ -266,8 +266,8 @@ int main(void) {
         CHECK(rc == 0 && ok2, "spend");
         proof_free(&proof2);
 
-        printf("sizes: pk=%zuB sealed/output=%dB tx total=%zuB\n",
-               kem_pk_bytes(), SEAL_BYTES,
+        printf("sizes: pk fixed-A=%zuB sealed/output=%dB tx total=%zuB\n",
+               kem_pk_bytes_of(&keys[0]), SEAL_BYTES,
                proof_size(&proof) + n * SEAL_BYTES);
         printf("times: keygen=%.2fms seal=%.2fms scan 10=%.1fms\n",
                t_keygen * 1000, t_seal * 1000, scan_times[n / 2] * 1000);

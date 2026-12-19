@@ -18,7 +18,10 @@ CALLA **esconde montos y tipos de activo** y prueba que las cuentas
 cierran: 1 entrada → N salidas a N claves distintas, la red verifica
 que entrada = suma de salidas sin ver ningún monto. Cada salida va
 sellada a la clave pública del destinatario (MLWE parámetros Kyber768 con
-transformada FO, 1.180 B por sello, clave pública 1.152 B), así solo él abre y sabe cuánto recibió.
+transformada FO, 1.180 B por sello), así solo él abre y sabe cuánto recibió.
+Ojo: **el sello es un agregado nuestro**; el paper CALLA no trae sello ni
+Kyber, solo la prueba de montos. Cómo le llega el monto a cada destinatario
+queda fuera del paper, y acá se resuelve sellándolo a su clave.
 
 CALLA **no es firma de anillo**: no esconde quién gasta y no tiene
 auditor. Eso, en este repo, lo hacen `auditor/` (Au) y `plus/`
@@ -54,7 +57,7 @@ Archivos chicos, uno por responsabilidad, ninguno cerca de
 | `abdlop.c` | compromiso ABDLOP, parámetros, packing de z |
 | `lnp22.c` | argumento LNP22 (Algoritmo 7) |
 | `nucleus.c` | prove_full / verify_full |
-| `kem.c` | PKE MLWE k=3 tipo Kyber768 (eta1=eta2=2, du=10, dv=4) |
+| `kem.c` | PKE MLWE k=3 tipo Kyber768 (eta1=eta2=2, du=10, dv=4), dos variantes de matriz A |
 | `fo.c` | transformada Fujisaki-Okamoto: re-cifrado y rechazo implícito |
 | `recipient.c` | sello de salida a la clave del destinatario |
 | `main.c` | tests y bench |
@@ -96,13 +99,44 @@ Crecimiento: ~920 B de prueba por salida extra entre 2 y 30
 salidas, más 1.180 B de sello por destinatario (tx 1→30 con sellos: 83.608 B). La tabla del
 paper es solo prueba, sin sellos.
 
+## Las dos variantes del sello
+
+La matriz **A es pública** en Kyber: lo secreto es el vector chico `s` de
+cada llave, y la pública es `t = A·s + error`. Conocer A no ayuda a sacar
+`s` (eso es el problema MLWE). Las variantes difieren solo en de dónde
+sale A; ambas usan parámetros Kyber768 y transformada FO, y el sello
+mide lo mismo (1.180 B) en las dos. Se elige al generar la llave:
+`kem_keygen_variant(rng, &key, KEM_FIXED_A | KEM_STANDARD_RHO)`
+(`kem_keygen` a secas es la variante fija).
+
+| Variante | A | Clave pública | Sello |
+|---|---|---:|---:|
+| `KEM_FIXED_A` | una sola, compartida, derivada de una etiqueta fija | **1.152 B** | 1.180 B |
+| `KEM_STANDARD_RHO` | una por llave, derivada de su semilla `rho` | **1.184 B** | 1.180 B |
+
+- **Fija compartida**: ahorra los 32 B de semilla en cada clave pública.
+  El precio: no es el estándar, y si algún día aparece un ataque contra
+  esa A concreta, sirve contra todas las llaves a la vez.
+- **Estándar con rho**: cada llave genera su `rho` de 32 B al azar, la
+  lleva en la clave pública (1.152 + 32 = 1.184 B, como la clave de
+  encapsulación ML-KEM-768) y su A sale de ahí. Un ataque contra una A
+  no toca a las demás. Honestidad sobre el alcance: la derivación acá es
+  un stream SHAKE256 por rechazo sobre `etiqueta | rho`, no el muestreo
+  XOF SHAKE128 con índices de FIPS 203, así que es compatible en
+  parámetros y tamaños, **no por cable** con ML-KEM: un programa ML-KEM
+  estándar no abre estos sellos. Al escanear sellos ajenos, cada clave
+  candidata re-deriva su A (con caché de la última usada).
+
 ## Probado
 
 - Honesta acepta en 1→2, 1→10, 1→30 y multi-activo 3→12.
 - Forjadas rechazan: y alterado, z alterado, t_A alterado.
 - 1 entrada → 10 salidas a 10 claves distintas: cada destinatario
   reconoció exactamente la suya con su monto, 0 falsos positivos
-  en 100 intentos; a 30 salidas, 30/30 y 0 falsos en 900. Sellos
+  en 100 intentos; a 30 salidas, 30/30 y 0 falsos en 900. Esto en
+  **las dos variantes** del sello (`make bits` corre 2/10/30 con A fija
+  y con rho por llave: pk 1.152 B y 1.184 B, sello 1.180 B en ambas).
+  Sellos
   forjados (ciphertext, payload, monto mentiroso) rechazan; un
   destinatario gastó su salida como entrada de una transacción
   1→2 nueva, verificada.
@@ -121,8 +155,9 @@ paper es solo prueba, sin sellos.
   transformada FO: al abrir se re-cifra y se compara el ciphertext
   completo; si no coincide, rechazo implícito sin señalar error
   (seguridad CCA en el modelo estándar para este tipo de PKE).
-  No es compatible por cable con FIPS 203 (matriz A y dominios de
-  hash propios) y no se afirma constant-time.
+  No es compatible por cable con FIPS 203 (derivación de A y dominios
+  de hash propios, en las dos variantes) y no se afirma constant-time.
+  El sello en sí es agregado nuestro: el paper CALLA no lo trae.
 - Aleatoriedad: splitmix64 sembrado en los tests; en producción
   habría que sembrarlo del sistema operativo.
 - Los tests son de comportamiento, no prueba formal de seguridad.

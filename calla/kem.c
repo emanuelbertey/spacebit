@@ -3,9 +3,14 @@
  * du = 10, dv = 4 (u 960 B, v 128 B; ML-KEM-768 parameters).
  * This file is only the raw PKE, deterministic in an explicit
  * coin stream; the FO transform that makes it a KEM with
- * implicit rejection lives in fo.c. The public matrix A comes
- * from a SHAKE256 stream (not the FIPS 203 NTT sampling, so
- * this is parameter-compatible, not wire-compatible). */
+ * implicit rejection lives in fo.c. Two variants (KemVariant):
+ * KEM_FIXED_A derives one shared public matrix A from a fixed
+ * label; KEM_STANDARD_RHO carries a per-key seed rho in the
+ * public key and derives A from rho, as ML-KEM does. A is
+ * public either way; the secret is s. The derivation here is a
+ * SHAKE256 rejection stream over (label | rho), not the FIPS
+ * 203 SHAKE128 XOF sampling, so even the rho variant is
+ * parameter-compatible, not wire-compatible with ML-KEM. */
 #include "calla.h"
 
 #include <string.h>
@@ -17,18 +22,36 @@
 
 static int32_t A_MAT[KEM_K][KEM_K][KEM_N];
 static int a_ready = 0;
+static KemVariant a_variant = KEM_FIXED_A;
+static uint8_t a_rho[32];
 
-static void matrix_a(void) {
-    if (a_ready) return;
+/* Load A for this key, caching the last (variant, rho) used:
+ * scanning many seals to other recipients re-derives A, which
+ * is the honest cost of per-key rho. */
+static void matrix_a(const KemKey *key) {
+    if (a_ready && a_variant == key->variant &&
+        (key->variant == KEM_FIXED_A ||
+         memcmp(a_rho, key->rho, 32) == 0))
+        return;
     uint64_t vals[KEM_K * KEM_K * KEM_N];
-    const char *tag = "CALLA-c kyber A";
-    shake_ints((const uint8_t *)tag, strlen(tag),
-               KEM_K * KEM_K * KEM_N, KEM_Q, vals);
+    if (key->variant == KEM_STANDARD_RHO) {
+        uint8_t input[21 + 32];
+        memcpy(input, "CALLA-c kyber A rho|", 21);
+        memcpy(input + 21, key->rho, 32);
+        shake_ints(input, sizeof input, KEM_K * KEM_K * KEM_N,
+                   KEM_Q, vals);
+        memcpy(a_rho, key->rho, 32);
+    } else {
+        const char *tag = "CALLA-c kyber A";
+        shake_ints((const uint8_t *)tag, strlen(tag),
+                   KEM_K * KEM_K * KEM_N, KEM_Q, vals);
+    }
     int idx = 0;
     for (int i = 0; i < KEM_K; i++)
         for (int j = 0; j < KEM_K; j++)
             for (int k = 0; k < KEM_N; k++)
                 A_MAT[i][j][k] = (int32_t)vals[idx++];
+    a_variant = key->variant;
     a_ready = 1;
 }
 
@@ -57,8 +80,11 @@ static int32_t cbd(Rng *rng, int eta) {
     return a - b;
 }
 
-void kem_keygen(Rng *rng, KemKey *key) {
-    matrix_a();
+void kem_keygen_variant(Rng *rng, KemKey *key, KemVariant variant) {
+    memset(key, 0, sizeof *key);
+    key->variant = variant;
+    if (variant == KEM_STANDARD_RHO) rng_bytes(rng, key->rho, 32);
+    matrix_a(key);
     int32_t e[KEM_K][KEM_N];
     for (int i = 0; i < KEM_K; i++)
         for (int k = 0; k < KEM_N; k++) {
@@ -79,7 +105,16 @@ void kem_keygen(Rng *rng, KemKey *key) {
     }
 }
 
+void kem_keygen(Rng *rng, KemKey *key) {
+    kem_keygen_variant(rng, key, KEM_FIXED_A);
+}
+
 size_t kem_pk_bytes(void) { return KEM_K * KEM_N * 12 / 8; }  /* 1152 */
+
+size_t kem_pk_bytes_of(const KemKey *key) {
+    return kem_pk_bytes() +
+           (key->variant == KEM_STANDARD_RHO ? 32 : 0);
+}
 
 static void pack_bits(const int32_t *vals, int count, int bits,
                       uint8_t *out) {
@@ -94,8 +129,12 @@ static void pack_bits(const int32_t *vals, int count, int bits,
     }
 }
 
+/* Packed t (1152 B); the rho variant appends rho (32 B),
+ * like an ML-KEM-768 encapsulation key (1184 B). */
 void kem_pk_serialize(const KemKey *key, uint8_t *out) {
     pack_bits(&key->pk[0][0], KEM_K * KEM_N, 12, out);
+    if (key->variant == KEM_STANDARD_RHO)
+        memcpy(out + kem_pk_bytes(), key->rho, 32);
 }
 
 static void unpack_bits(const uint8_t *data, int bits, int count,
@@ -153,7 +192,7 @@ static int32_t cbd_coins(CoinReader *cr, int eta) {
 void kem_encrypt_coins(const KemKey *key, const uint8_t msg32[32],
                        const uint8_t coins[KEM_COINS_BYTES],
                        uint8_t *u_out, uint8_t *v_out) {
-    matrix_a();
+    matrix_a(key);
     CoinReader cr = { coins, 0 };
     int32_t r[KEM_K][KEM_N], e1[KEM_K][KEM_N], e2[KEM_N];
     for (int i = 0; i < KEM_K; i++)

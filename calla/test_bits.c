@@ -14,11 +14,14 @@ int main(void) {
     Rng rng; rng_seed(&rng, 20261218);
     Params params; params_setup(&params);
     int cases[3] = {2, 10, 30};
+    /* Both seal variants: fixed shared A and per-key rho. */
+    for (int vi = 0; vi < 2; vi++) {
+    KemVariant variant = vi ? KEM_STANDARD_RHO : KEM_FIXED_A;
     size_t prev_size = 0; int prev_n = 0;
     for (int ci = 0; ci < 3; ci++) {
         int n = cases[ci];
         KemKey *keys = malloc(sizeof(KemKey) * n);
-        for (int i = 0; i < n; i++) kem_keygen(&rng, &keys[i]);
+        for (int i = 0; i < n; i++) kem_keygen_variant(&rng, &keys[i], variant);
         uint64_t asset[4];
         for (int i = 0; i < 4; i++) asset[i] = rng_next(&rng);
         uint64_t *amounts = malloc(sizeof(uint64_t) * n);
@@ -92,8 +95,11 @@ int main(void) {
         long coeffs = field_coeffs + small_coeffs;
         size_t zbytes = pack_small_len(proof.lnp.z, proof.m_w * D_RING)
                       + pack_small_len(proof.lnp.z_rho, R_RHO * D_RING);
-        printf("1->%d ok=%d recipients=%d/%d false=%d/%d forged_y=%d "
-               "forged_seal=%d forged_liar=%d\n", n, ok, correct, n,
+        printf("variant=%s pk=%zuB 1->%d ok=%d recipients=%d/%d "
+               "false=%d/%d forged_y=%d forged_seal=%d "
+               "forged_liar=%d\n",
+               vi ? "standard-rho" : "fixed-A",
+               kem_pk_bytes_of(&keys[0]), n, ok, correct, n,
                false_pos, n * n, r_y, r_seal, r_liar);
         printf("  proof=%zuB tx_with_seals=%zuB seal=%dB\n",
                psz, txsz, SEAL_BYTES);
@@ -110,6 +116,7 @@ int main(void) {
         proof_free(&proof);
         free(keys); free(amounts); free(seeds); free(entries);
         free(sigmas); free(sealed);
+    }
     }
     params_free(&params);
     printf(failures ? "FAILURES: %d\n" : "ALL OK\n", failures);

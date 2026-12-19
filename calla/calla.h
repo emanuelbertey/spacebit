@@ -347,9 +347,23 @@ void proof_free(Proof *p);
 #define KEM_U_BYTES (KEM_K * KEM_N * 10 / 8)   /* 960 */
 #define KEM_V_BYTES (KEM_N * 4 / 8)            /* 128 */
 #define KEM_CT_BYTES (KEM_U_BYTES + KEM_V_BYTES)  /* 1088 */
-typedef struct { int32_t pk[KEM_K][KEM_N]; int32_t sk[KEM_K][KEM_N]; } KemKey;
-void kem_keygen(Rng *rng, KemKey *key);
-size_t kem_pk_bytes(void);        /* 1152 at 12 bits/coeff */
+/* Two seal variants, both Kyber768 parameters + FO; they differ
+ * only in where the public matrix A comes from. A is public in
+ * both. KEM_FIXED_A: one shared A from a fixed label, pk has no
+ * seed (1152 B) -- our variant, not the standard.
+ * KEM_STANDARD_RHO: per-key seed rho (32 B) carried in the pk
+ * (1184 B, like ML-KEM-768), A derived from rho. */
+typedef enum { KEM_FIXED_A = 0, KEM_STANDARD_RHO = 1 } KemVariant;
+typedef struct {
+    KemVariant variant;
+    uint8_t rho[32];              /* only for KEM_STANDARD_RHO */
+    int32_t pk[KEM_K][KEM_N];
+    int32_t sk[KEM_K][KEM_N];
+} KemKey;
+void kem_keygen_variant(Rng *rng, KemKey *key, KemVariant variant);
+void kem_keygen(Rng *rng, KemKey *key);   /* KEM_FIXED_A */
+size_t kem_pk_bytes(void);        /* fixed-A pk: 1152 at 12 bits/coeff */
+size_t kem_pk_bytes_of(const KemKey *key);  /* 1152 or 1184 with rho */
 void kem_pk_serialize(const KemKey *key, uint8_t *out);
 /* Raw PKE (kem.c): deterministic in the explicit coin stream.
  * Only fo.c should call these; the seal goes through FO. */

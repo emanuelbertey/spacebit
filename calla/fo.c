@@ -8,7 +8,8 @@
  * it returns a pseudorandom secret derived from the private
  * key and the ciphertext (implicit rejection), so the caller
  * cannot tell which step failed. H(pk) is SHAKE256 of the
- * 12-bit packed public key (1152 B).
+ * serialized public key (1152 B fixed-A, 1184 B with rho),
+ * so the two variants never share coins.
  *
  * This mirrors the FO structure of ML-KEM (FIPS 203) but is
  * not wire-compatible with it: the matrix A, the coin layout
@@ -21,12 +22,13 @@
 #include <string.h>
 
 static void pk_hash(const KemKey *key, uint8_t out[32]) {
-    uint8_t pk_bytes[KEM_K * KEM_N * 12 / 8];  /* 1152 B */
+    uint8_t pk_bytes[KEM_K * KEM_N * 12 / 8 + 32];  /* up to 1184 B */
+    size_t pk_len = kem_pk_bytes_of(key);
     kem_pk_serialize(key, pk_bytes);
     uint8_t input[14 + sizeof pk_bytes];
     memcpy(input, "calla/fo-pkh|", 14);
-    memcpy(input + 14, pk_bytes, sizeof pk_bytes);
-    shake256(input, sizeof input, out, 32);
+    memcpy(input + 14, pk_bytes, pk_len);
+    shake256(input, 14 + pk_len, out, 32);
 }
 
 static void derive_coins(const KemKey *key, const uint8_t secret[32],
