@@ -1,0 +1,4 @@
+[submodule "calla/mlkem/mlkem-native"]
+	path = calla/mlkem/mlkem-native
+	url = https://github.com/pq-code-package/mlkem-native
+	shallow = true

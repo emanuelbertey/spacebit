@@ -99,7 +99,18 @@ Crecimiento: ~920 B de prueba por salida extra entre 2 y 30
 salidas, más 1.180 B de sello por destinatario (tx 1→30 con sellos: 83.608 B). La tabla del
 paper es solo prueba, sin sellos.
 
-## Las dos variantes del sello
+## Las variantes del sello
+
+Hay una **tercera variante en carpeta aparte**, [`mlkem/`](mlkem/README.md):
+ML-KEM-768 oficial (FIPS 203) vía
+[mlkem-native](https://github.com/pq-code-package/mlkem-native) como
+submódulo git fijado (Apache-2.0 OR ISC OR MIT, sin copiar su código a
+este repo). Esa sí es compatible por cable con ML-KEM estándar:
+pk 1.184 B, privada 2.400 B, ciphertext 1.088 B, sello 1.180 B igual
+que las otras dos. Probada con los vectores oficiales de mlkem-native
+y 1→30 destinatarios (30/30 solo la suya, 0 falsos en 900); detalle
+en [`mlkem/README.md`](mlkem/README.md). Las dos de abajo son las
+propias, en esta carpeta.
 
 La matriz **A es pública** en Kyber: lo secreto es el vector chico `s` de
 cada llave, y la pública es `t = A·s + error`. Conocer A no ayuda a sacar
