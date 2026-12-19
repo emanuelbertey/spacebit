@@ -8,6 +8,7 @@ Este repo contiene dos esquemas de pagos con privacidad derivados de **MatRiCT**
 |---|---|---|
 | **Au** (auditable) | `auditor/` | firmas de anillo sobre **retículos (module-SIS / module-LWE)** + compromisos + prueba binaria de montos |
 | **Plus** (común) | `plus/` | ídem, sin auditor; dos entradas por transacción |
+| **CALLA** (montos) | `calla/` | activos confidenciales post-cuánticos (Blockstream, ePrint 2026/3211): esconde montos y activos, no quién gasta; ver `calla/README.md` |
 
 El anillo permite gastar sin revelar qué llave del grupo se usó. La dureza viene de problemas de retículos: encontrar un vector corto en una red definida por el módulo `R_q = Z_q[X]/(X^d+1)`. Se considera **post-cuántico** (a diferencia de ECDSA-256, roto por Shor).
 
